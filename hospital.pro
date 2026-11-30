@@ -10,6 +10,7 @@ SOURCES += \
     database.cpp \
     patientmodel.cpp \
     delegates.cpp \
+    recorddialogs.cpp \
     login.cpp \
     mainwindow.cpp
 
@@ -17,6 +18,7 @@ HEADERS += \
     database.h \
     patientmodel.h \
     delegates.h \
+    recorddialogs.h \
     login.h \
     mainwindow.h
 

@@ -35,7 +35,6 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
-    Qt::ItemFlags flags(const QModelIndex &index) const override;
 
     //! 在当前行上方插入一条带默认值的新记录（编号、建档时间自动生成）
     bool insertPatientRow(int row, QString *errorMessage);

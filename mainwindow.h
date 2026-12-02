@@ -14,8 +14,8 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QResizeEvent;
 class QSortFilterProxyModel;
-class QSqlQueryModel;
 class QSqlTableModel;
 class QTableView;
 class QToolBar;
@@ -38,8 +38,6 @@ private slots:
     void showPatientPage();
     void showDoctorPage();
     void showDeptPage();
-    void showHistoryPage();
-    void showQueryPage();
 
     void onSearchTextChanged(const QString &text);
     void onClearSearch();
@@ -47,7 +45,6 @@ private slots:
     void onEditRecord();
     void onDeleteRecord();
     void onRefresh();
-    void onRunQuery();
     void onAbout();
 
 private:
@@ -55,9 +52,7 @@ private:
         PageHome = 0,
         PagePatient,
         PageDoctor,
-        PageDept,
-        PageHistory,
-        PageQuery
+        PageDept
     };
 
     void setupToolBar();
@@ -73,6 +68,12 @@ private:
     int currentNameColumn() const;
     QString currentPageName() const;
     void updateUiState();
+    void clearTableSelection();
+    //! 按内容计算列宽，并把整行铺满；内容超宽时压缩，文字由视图自动省略
+    void fitTableColumns(QTableView *view);
+    //! 点击表格或页面的空白处时取消选中
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
     //! 三个页面的“添加/修改”都用独立对话框录入
     void addPatient();
@@ -82,7 +83,6 @@ private:
     void addDepartment();
     void editDepartment();
 
-    void refreshHistory();
     void logEvent(const QString &event);
     void applySearch();
 
@@ -91,6 +91,7 @@ private:
     QString m_userName;
     QString m_fullName;
 
+private:
     QToolBar *m_toolBar = nullptr;
     QComboBox *m_pageCombo = nullptr;
     QLineEdit *m_searchEdit = nullptr;
@@ -106,8 +107,6 @@ private:
     PatientModel *m_patientModel = nullptr;
     QSqlTableModel *m_doctorModel = nullptr;
     QSqlTableModel *m_deptModel = nullptr;
-    QSqlQueryModel *m_historyModel = nullptr;
-    QSqlQueryModel *m_queryModel = nullptr;
 
     QSortFilterProxyModel *m_patientProxy = nullptr;
     QSortFilterProxyModel *m_doctorProxy = nullptr;

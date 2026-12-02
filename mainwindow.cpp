@@ -9,17 +9,19 @@
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QDateTime>
+#include <QEvent>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSortFilterProxyModel>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QSqlQueryModel>
 #include <QSqlTableModel>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -27,8 +29,7 @@
 #include <QToolBar>
 #include <QVariant>
 
-namespace {
-//! 医生表、科室表的列顺序（与建表语句一致）
+namespace {//! 医生表、科室表的列顺序（与建表语句一致）
 constexpr int kDoctorDeptColumn = 3;
 constexpr int kDoctorNameColumn = 2;
 constexpr int kDeptNameColumn = 1;
@@ -41,12 +42,15 @@ struct ColumnValue
 };
 
 //! 把一条患者记录写进模型并提交；失败时回滚，模型保持数据库里的样子
-bool savePatientRecord(PatientModel *model, const PatientRecord &record, int row, QString *error)
+bool savePatientRecord(PatientModel *model, const PatientRecord &record, int row, QString *error,
+                       QString *savedId = nullptr)
 {
     if (row < 0) {
         if (!model->insertPatientRow(0, error))
             return false;
         row = 0;
+        if (savedId)
+            *savedId = model->index(row, PatientModel::ColId).data().toString();
     }
 
     const ColumnValue values[] = {
@@ -104,6 +108,26 @@ bool savePlainRecord(QSqlTableModel *model, const ColumnValue *values, int count
         return false;
     }
     return true;
+}
+
+//! 保存后把这条记录选中并滚到可见位置，省得用户自己找
+void selectRecordById(QSqlTableModel *model, QSortFilterProxyModel *proxy, QTableView *view,
+                      const QString &id)
+{
+    if (!model || !proxy || !view || id.isEmpty())
+        return;
+
+    const QModelIndexList matches = model->match(model->index(0, 0), Qt::DisplayRole, id, 1,
+                                                 Qt::MatchExactly);
+    if (matches.isEmpty())
+        return;
+
+    const QModelIndex index = proxy->mapFromSource(matches.first());
+    if (!index.isValid())
+        return;
+
+    view->setCurrentIndex(index);
+    view->scrollTo(index, QAbstractItemView::PositionAtCenter);
 }
 
 PatientRecord readPatientRecord(const PatientModel *model, int row)
@@ -172,7 +196,6 @@ MainWindow::MainWindow(const QString &userId, const QString &userName, const QSt
 
     switchToPage(PageHome);
     logEvent(tr("登录系统"));
-    refreshHistory();
 }
 
 MainWindow::~MainWindow()
@@ -190,8 +213,7 @@ void MainWindow::setupToolBar()
     m_toolBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
 
     m_pageCombo = new QComboBox(this);
-    m_pageCombo->addItems({ tr("首页"), tr("患者管理"), tr("医生管理"),
-                            tr("科室管理"), tr("操作记录"), tr("通用查询") });
+    m_pageCombo->addItems({ tr("首页"), tr("患者管理"), tr("医生管理"), tr("科室管理") });
     m_pageCombo->setMinimumWidth(100);
 
     m_toolBar->addWidget(m_pageCombo);
@@ -248,11 +270,6 @@ void MainWindow::setupModels()
     m_deptModel->setHeaderData(0, Qt::Horizontal, tr("科室编号"));
     m_deptModel->setHeaderData(1, Qt::Horizontal, tr("科室名称"));
 
-    m_historyModel = new QSqlQueryModel(this);
-    refreshHistory();
-
-    m_queryModel = new QSqlQueryModel(this);
-
     // 三个代理模型：只改变显示内容，不影响数据库里的数据
     m_patientProxy = new QSortFilterProxyModel(this);
     m_patientProxy->setSourceModel(m_patientModel);
@@ -269,46 +286,62 @@ void MainWindow::setupModels()
 
 void MainWindow::setupViews()
 {
-    auto configure = [](QTableView *view) {
+    auto configure = [this](QTableView *view) {
         view->setSelectionBehavior(QAbstractItemView::SelectRows);
         view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->setAlternatingRowColors(true);
-        view->horizontalHeader()->setStretchLastSection(true);
+        view->horizontalHeader()->setStretchLastSection(false);
         view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         view->verticalHeader()->setVisible(false);
 
         // 表格只负责显示和选择，录入统一走“添加/修改”对话框，
         // 这样双击、误触都不会把数据改掉
         view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+
+        // 选中行用浅色底，不用系统强调色那种深色块
+        view->setStyleSheet(QStringLiteral(
+            "QTableView { alternate-background-color: #f7f8fa;"
+            " selection-background-color: #dbe7f6; selection-color: #1b1b1b; }"
+            "QTableView::item:selected { background: #dbe7f6; color: #1b1b1b; }"
+            "QTableView::item:selected:!active { background: #e8eef7; color: #1b1b1b; }"));
+
+        // 点表格里的空白处要能取消选中
+        view->viewport()->installEventFilter(this);
     };
 
     configure(ui->patientView);
     configure(ui->doctorView);
     configure(ui->deptView);
-    configure(ui->historyView);
-    configure(ui->queryView);
 
     ui->patientView->setModel(m_patientProxy);
     ui->patientView->setItemDelegateForColumn(PatientModel::ColSex, new SexDelegate(this));
     ui->patientView->setItemDelegateForColumn(PatientModel::ColDob, new DateDelegate(this));
-    ui->patientView->resizeColumnsToContents();
 
     ui->doctorView->setModel(m_doctorProxy);
     ui->doctorView->setItemDelegateForColumn(kDoctorDeptColumn, new DepartmentDelegate(this));
-    ui->doctorView->resizeColumnsToContents();
 
     ui->deptView->setModel(m_deptProxy);
-    ui->deptView->resizeColumnsToContents();
 
-    ui->historyView->setModel(m_historyModel);
-    ui->historyView->resizeColumnsToContents();
+    // 数据一变就重算列宽：长内容把列撑开，短内容不浪费空间
+    auto watchTable = [this](QAbstractItemModel *model, QTableView *view) {
+        const auto refit = [this, view]() { fitTableColumns(view); };
+        connect(model, &QAbstractItemModel::modelReset, this, refit);
+        connect(model, &QAbstractItemModel::layoutChanged, this, refit);
+        connect(model, &QAbstractItemModel::dataChanged, this, refit);
+        connect(model, &QAbstractItemModel::rowsInserted, this, refit);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, refit);
+    };
+    watchTable(m_patientProxy, ui->patientView);
+    watchTable(m_doctorProxy, ui->doctorView);
+    watchTable(m_deptProxy, ui->deptView);
 
-    ui->queryView->setModel(m_queryModel);
+    for (QTableView *view : { ui->patientView, ui->doctorView, ui->deptView })
+        fitTableColumns(view);
 
-    // 通用查询页面的数据表列表，写死白名单避免拼接任意表名
-    ui->queryTableCombo->addItems({ QStringLiteral("Patient"), QStringLiteral("Doctor"),
-                                    QStringLiteral("Department"), QStringLiteral("User"),
-                                    QStringLiteral("History") });
+    // 点在页面空白处同样取消选中
+    const QList<QWidget *> pages = { ui->pageHome, ui->pagePatient, ui->pageDoctor, ui->pageDept };
+    for (QWidget *page : pages)
+        page->installEventFilter(this);
 }
 
 void MainWindow::setupStatusBar()
@@ -343,10 +376,7 @@ void MainWindow::setupConnections()
     connect(ui->actionPatient, &QAction::triggered, this, &MainWindow::showPatientPage);
     connect(ui->actionDoctor, &QAction::triggered, this, &MainWindow::showDoctorPage);
     connect(ui->actionDept, &QAction::triggered, this, &MainWindow::showDeptPage);
-    connect(ui->actionHistory, &QAction::triggered, this, &MainWindow::showHistoryPage);
-    connect(ui->actionQuery, &QAction::triggered, this, &MainWindow::showQueryPage);
 
-    connect(ui->queryRunButton, &QPushButton::clicked, this, &MainWindow::onRunQuery);
 }
 
 // ---------------------------------------------------------------- 页面切换
@@ -371,8 +401,6 @@ void MainWindow::onStackedPageChanged(int index)
         const QSignalBlocker blocker(m_pageCombo);
         m_pageCombo->setCurrentIndex(index);
     }
-    if (index == PageHistory)
-        refreshHistory();
     updateUiState();
 }
 
@@ -380,8 +408,6 @@ void MainWindow::showHome() { switchToPage(PageHome); }
 void MainWindow::showPatientPage() { switchToPage(PagePatient); }
 void MainWindow::showDoctorPage() { switchToPage(PageDoctor); }
 void MainWindow::showDeptPage() { switchToPage(PageDept); }
-void MainWindow::showHistoryPage() { switchToPage(PageHistory); }
-void MainWindow::showQueryPage() { switchToPage(PageQuery); }
 
 void MainWindow::updateUiState()
 {
@@ -394,6 +420,79 @@ void MainWindow::updateUiState()
     m_addButton->setEnabled(editable);
     m_editButton->setEnabled(editable);
     m_deleteButton->setEnabled(editable);
+
+    // 切到某个页面时，按它现在的宽度重新分配列宽
+    if (QTableView *view = currentView())
+        fitTableColumns(view);
+}
+
+// ---------------------------------------------------------------- 选中状态
+
+void MainWindow::clearTableSelection()
+{
+    const QList<QTableView *> views = { ui->patientView, ui->doctorView, ui->deptView };
+    for (QTableView *view : views) {
+        view->clearSelection();
+        view->setCurrentIndex(QModelIndex());
+    }
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::MouseButtonPress) {
+        const auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        if (auto *view = qobject_cast<QTableView *>(watched->parent())) {
+            // 点在表格里没有行的地方（最后一行的下方）才取消选中
+            if (!view->indexAt(mouseEvent->position().toPoint()).isValid())
+                clearTableSelection();
+        } else {
+            // 点在页面背景等空白处
+            clearTableSelection();
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+
+    // 窗口尺寸变了，按新的可视宽度重新分配列宽
+    if (QTableView *view = currentView())
+        fitTableColumns(view);
+}
+
+void MainWindow::fitTableColumns(QTableView *view)
+{
+    if (!view || !view->model())
+        return;
+
+    const int columns = view->model()->columnCount();
+    if (columns == 0)
+        return;
+
+    view->horizontalHeader()->setStretchLastSection(false);
+
+    // 每列只按自己的内容定宽：短内容就窄，长内容才撑开
+    view->resizeColumnsToContents();
+
+    int contentWidth = 0;
+    for (int column = 0; column < columns; ++column)
+        contentWidth += view->columnWidth(column);
+
+    const int available = view->viewport()->width();
+    if (available <= 0 || contentWidth <= available)
+        return; // 放得下就保持原样，右边留白，不硬撑满整行
+
+    // 内容比窗口还宽：按比例压缩到看得下的范围，放不下的文字由视图自动省略
+    const double scale = double(available) / double(contentWidth);
+    int used = 0;
+    for (int column = 0; column < columns - 1; ++column) {
+        const int width = qMax(56, int(view->columnWidth(column) * scale));
+        view->setColumnWidth(column, width);
+        used += width;
+    }
+    view->setColumnWidth(columns - 1, qMax(56, available - used));
 }
 
 QSqlTableModel *MainWindow::currentModel() const
@@ -526,14 +625,20 @@ void MainWindow::onDeleteRecord()
 
     model->removeRow(sourceIndex.row());
     if (!model->submitAll()) {
-        QMessageBox::critical(this, tr("删除失败"),
-                              tr("写入数据库时出错：\n%1").arg(model->lastError().text()));
+        const QString reason = model->lastError().text();
         model->revertAll();
+
+        // 科室下还有医生之类的引用关系时，SQLite 会报外键错误
+        if (reason.contains(QStringLiteral("FOREIGN KEY"), Qt::CaseInsensitive)) {
+            QMessageBox::warning(this, tr("删除失败"),
+                                 tr("“%1”还被其他表引用（例如科室下还有医生），不能删除。").arg(name));
+            return;
+        }
+        QMessageBox::critical(this, tr("删除失败"), tr("写入数据库时出错：\n%1").arg(reason));
         return;
     }
 
     logEvent(tr("删除%1：%2").arg(currentPageName(), name));
-    refreshHistory();
     statusBar()->showMessage(tr("已删除“%1”").arg(name), 3000);
 }
 
@@ -547,9 +652,10 @@ void MainWindow::addPatient()
     while (dialog.exec() == QDialog::Accepted) {
         const PatientRecord record = dialog.record();
         QString error;
-        if (savePatientRecord(m_patientModel, record, -1, &error)) {
+        QString newId;
+        if (savePatientRecord(m_patientModel, record, -1, &error, &newId)) {
+            selectRecordById(m_patientModel, m_patientProxy, ui->patientView, newId);
             logEvent(tr("新增患者：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已添加患者“%1”").arg(record.name), 4000);
             return;
         }
@@ -574,8 +680,8 @@ void MainWindow::editPatient()
         const PatientRecord record = dialog.record();
         QString error;
         if (savePatientRecord(m_patientModel, record, row, &error)) {
+            selectRecordById(m_patientModel, m_patientProxy, ui->patientView, record.id);
             logEvent(tr("修改患者：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已保存患者“%1”的修改").arg(record.name), 4000);
             return;
         }
@@ -599,9 +705,11 @@ void MainWindow::addDoctor()
         };
 
         QString error;
-        if (savePlainRecord(m_doctorModel, values, 3, Database::makeId(), -1, &error)) {
+        const QString newId = Database::instance().nextId(QStringLiteral("Doctor"),
+                                                          QStringLiteral("DR"), 2);
+        if (savePlainRecord(m_doctorModel, values, 3, newId, -1, &error)) {
+            selectRecordById(m_doctorModel, m_doctorProxy, ui->doctorView, newId);
             logEvent(tr("新增医生：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已添加医生“%1”").arg(record.name), 4000);
             return;
         }
@@ -633,8 +741,8 @@ void MainWindow::editDoctor()
 
         QString error;
         if (savePlainRecord(m_doctorModel, values, 3, QString(), row, &error)) {
+            selectRecordById(m_doctorModel, m_doctorProxy, ui->doctorView, record.id);
             logEvent(tr("修改医生：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已保存医生“%1”的修改").arg(record.name), 4000);
             return;
         }
@@ -653,9 +761,11 @@ void MainWindow::addDepartment()
         const ColumnValue values[] = { { kDeptNameColumn, record.name } };
 
         QString error;
-        if (savePlainRecord(m_deptModel, values, 1, Database::makeId(), -1, &error)) {
+        const QString newId = Database::instance().nextId(QStringLiteral("Department"),
+                                                          QStringLiteral("D"), 2);
+        if (savePlainRecord(m_deptModel, values, 1, newId, -1, &error)) {
+            selectRecordById(m_deptModel, m_deptProxy, ui->deptView, newId);
             logEvent(tr("新增科室：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已添加科室“%1”").arg(record.name), 4000);
             return;
         }
@@ -682,8 +792,8 @@ void MainWindow::editDepartment()
 
         QString error;
         if (savePlainRecord(m_deptModel, values, 1, QString(), row, &error)) {
+            selectRecordById(m_deptModel, m_deptProxy, ui->deptView, record.id);
             logEvent(tr("修改科室：%1").arg(record.name));
-            refreshHistory();
             statusBar()->showMessage(tr("已保存科室“%1”的修改").arg(record.name), 4000);
             return;
         }
@@ -697,71 +807,24 @@ void MainWindow::onRefresh()
     if (model) {
         model->select();
         statusBar()->showMessage(tr("数据已刷新"), 2000);
-    } else if (ui->stackedPages->currentIndex() == PageHistory) {
-        refreshHistory();
-        statusBar()->showMessage(tr("操作记录已刷新"), 2000);
     }
-}
-
-// ---------------------------------------------------------------- 操作记录
-
-void MainWindow::refreshHistory()
-{
-    if (!m_historyModel)
-        return;
-
-    m_historyModel->setQuery(
-        QStringLiteral("SELECT h.TIMESTAMP AS 时间, u.USERNAME AS 账号, h.EVENT AS 操作"
-                       " FROM History h LEFT JOIN User u ON u.ID = h.USER_ID"
-                       " ORDER BY h.TIMESTAMP DESC, h.rowid DESC"),
-        Database::instance().database());
-
-    m_historyModel->setHeaderData(0, Qt::Horizontal, tr("时间"));
-    m_historyModel->setHeaderData(1, Qt::Horizontal, tr("账号"));
-    m_historyModel->setHeaderData(2, Qt::Horizontal, tr("操作"));
 }
 
 void MainWindow::logEvent(const QString &event)
 {
     QSqlQuery query(Database::instance().database());
     query.prepare(QStringLiteral("INSERT INTO History (ID, USER_ID, EVENT, TIMESTAMP) VALUES (?,?,?,?)"));
-    query.addBindValue(Database::makeId());
+    query.addBindValue(Database::instance().nextId(QStringLiteral("History"),
+                                                   QStringLiteral("H"), 4));
     query.addBindValue(m_userId);
     query.addBindValue(event);
     query.addBindValue(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     query.exec();
 }
 
-// ---------------------------------------------------------------- 通用查询
-
-void MainWindow::onRunQuery()
-{
-    const QString table = ui->queryTableCombo->currentText();
-    const QString condition = ui->queryWhereEdit->text().trimmed();
-
-    QString sql = QStringLiteral("SELECT * FROM %1").arg(table);
-    if (!condition.isEmpty())
-        sql += QStringLiteral(" WHERE ") + condition;
-
-    m_queryModel->setQuery(sql, Database::instance().database());
-
-    if (m_queryModel->lastError().isValid()) {
-        ui->queryCountLabel->setText(tr("查询失败"));
-        QMessageBox::warning(this, tr("通用查询"),
-                             tr("SQL 执行失败：\n%1\n\n语句：%2")
-                                 .arg(m_queryModel->lastError().text(), sql));
-        return;
-    }
-
-    ui->queryView->resizeColumnsToContents();
-    ui->queryCountLabel->setText(tr("共 %1 条").arg(m_queryModel->rowCount()));
-    statusBar()->showMessage(tr("查询完成：%1 条记录").arg(m_queryModel->rowCount()), 3000);
-}
-
 void MainWindow::onAbout()
 {
     QMessageBox::about(this, tr("关于"),
                        tr("<h3>医院诊疗信息管理系统</h3>"
-                          "<p>Qt Widgets + Qt SQL 综合练习，采用 Model/View 结构。</p>"
-                          "<p>数据库：SQLite（clinic.db）</p>"));
+                          "<p>数据库：SQLite</p>"));
 }

@@ -36,6 +36,14 @@ public:
     static QString configFilePath();
     static QString makeId();
 
+    /*!
+     * \brief 生成形如 P007 / DR05 / D05 的编号
+     *
+     * 取表中同前缀编号的最大数字加一，位数不够前面补零。表名只由程序内部传入，
+     * 不会拼用户输入，所以这里直接拼接。
+     */
+    QString nextId(const QString &table, const QString &prefix, int digits);
+
 private:
     Database() = default;
     ~Database();

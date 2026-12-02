@@ -43,6 +43,26 @@ QString Database::makeId()
     return QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-')).left(12).toUpper();
 }
 
+QString Database::nextId(const QString &table, const QString &prefix, int digits)
+{
+    int maxNumber = 0;
+
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral("SELECT ID FROM %1 WHERE ID LIKE ?").arg(table));
+    query.addBindValue(prefix + QLatin1Char('%'));
+    if (query.exec()) {
+        while (query.next()) {
+            const QString id = query.value(0).toString();
+            bool ok = false;
+            const int number = id.mid(prefix.size()).toInt(&ok);
+            if (ok && number > maxNumber)
+                maxNumber = number;
+        }
+    }
+
+    return prefix + QStringLiteral("%1").arg(maxNumber + 1, digits, 10, QLatin1Char('0'));
+}
+
 bool Database::open(const QString &filePath, QString *errorMessage)
 {
     close();

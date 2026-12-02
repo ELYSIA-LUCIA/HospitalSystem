@@ -39,15 +39,6 @@ QVariant PatientModel::data(const QModelIndex &index, int role) const
     return QSqlTableModel::data(index, role);
 }
 
-Qt::ItemFlags PatientModel::flags(const QModelIndex &index) const
-{
-    Qt::ItemFlags itemFlags = QSqlTableModel::flags(index);
-    // 编号和建档时间由程序维护，不允许手工修改
-    if (index.column() == ColId || index.column() == ColCreated)
-        itemFlags &= ~Qt::ItemIsEditable;
-    return itemFlags;
-}
-
 QVariant PatientModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
     if (orientation == Qt::Horizontal && role == Qt::DisplayRole) {
@@ -174,7 +165,8 @@ bool PatientModel::insertPatientRow(int row, QString *errorMessage)
     }
 
     // 主键、建档时间、默认性别在这里统一填好，界面上就不用手动输入了
-    const QString newId = Database::makeId();
+    const QString newId = Database::instance().nextId(QStringLiteral("Patient"),
+                                                      QStringLiteral("P"), 3);
     QSqlTableModel::setData(index(row, ColId), newId);
     QSqlTableModel::setData(index(row, ColSex), 1);
     QSqlTableModel::setData(index(row, ColDob), QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));

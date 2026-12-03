@@ -1,7 +1,7 @@
 # 实验三 · 医院诊疗信息管理系统
 
 东莞理工学院《Qt 应用程序开发》实验三的完整工程：**Qt SQL + Model/View + QStackedWidget**，
-用 QSQLITE 驱动实现一个带登录、患者/医生/科室管理、操作记录和通用查询的多页面应用。
+用 QSQLITE 驱动实现一个带登录、患者/医生/科室管理的多页面应用。
 
 ## 一、运行环境
 
@@ -69,7 +69,7 @@ path=clinic.db
 | `main.cpp` | 入口：连数据库 → 登录 → 主窗口 |
 | `database.h/.cpp` | 数据库单例：连接、建表、初始数据、连接失败信息 |
 | `login.ui/.h/.cpp` | 登录对话框 + 代码搭建的注册对话框 |
-| `mainwindow.ui/.h/.cpp` | 主窗口：QStackedWidget 六个页面、代码添加的工具栏、Model/View 绑定 |
+| `mainwindow.ui/.h/.cpp` | 主窗口：QStackedWidget 四个页面、代码添加的工具栏、Model/View 绑定 |
 | `patientmodel.h/.cpp` | 患者表模型：性别显示、中文表头、字段校验 |
 | `delegates.h/.cpp` | 三个自定义代理：性别下拉、日期选择、科室下拉的编辑器 |
 | `recorddialogs.h/.cpp` | 三个录入对话框：患者、医生、科室（表格本身不可编辑） |
@@ -83,10 +83,9 @@ path=clinic.db
 | 患者列表 / 查询 / 增删改 | 主窗口工具栏 + `QSortFilterProxyModel` 过滤；“添加/修改”在独立对话框里录入，保存时 `submitAll()` 写库 |
 | 学号姓名 | 状态栏右下角 |
 | 医生 / 科室管理（选做） | `pageDoctor` / `pageDept`，共用同一套增删改按钮和对话框 |
-| 操作记录（选做） | `History` 表 + “操作记录”页，登录、增删改都会写一条 |
+| 操作日志 | 登录、增删改会往 `History` 表写一条（界面不提供查看页面） |
 | 自定义代理 | `SexDelegate` / `DateDelegate` / `DepartmentDelegate`，给表格提供下拉、日期编辑器 |
 | 代码化工具栏 | `MainWindow::setupToolBar()`，用 `addWidget()` 塞入 QComboBox/QLineEdit/QPushButton |
-| QSqlQuery 通用查询 | “通用查询”页，选表 + 写条件 + 执行 |
 | 连接失败提示 | `main.cpp` 启动时 `QMessageBox::critical`，内容含具体错误 |
 | 新增字段校验 | 对话框里先查必填项，`PatientModel::setData()` 再做字段级校验 |
 | 删除确认 | `MainWindow::onDeleteRecord()` 里的 `QMessageBox::question` |
